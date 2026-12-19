@@ -13,7 +13,8 @@ adjust_gene(
   offset_reference = stats::median(fit$data[[offset_column]]),
   robust = TRUE,
   correct_by_offset = TRUE,
-  sample_id = NULL
+  sample_id = NULL,
+  remove_smooths = NULL
 )
 }
 \arguments{
@@ -52,6 +53,12 @@ own library size to \code{offset_reference}, as the fitted values already are.}
 
 \item{sample_id}{Optional character vector of sample ids to bind onto the
 result, one per row.}
+
+\item{remove_smooths}{Character vector of smooth terms to remove from the
+fitted values, written as in the abundance formula (spaces are ignored),
+e.g. \verb{"s(age, tissue, bs = \\"fs\\", k = 8)"}. Their variables stay in
+\code{newdata} at their observed values: the smooth is predicted there and
+then divided out.}
 }
 \value{
 A tibble with \code{adjusted___}, \code{residuals___}, and \code{fitted___}
@@ -61,10 +68,18 @@ posterior summaries, one row per observation.
 Posterior residuals are added to fitted values from a newdata grid where
 selected covariates are set to \code{NA} and the offset is set to
 \code{offset_reference}. Random effects are included or dropped via
-\code{re_formula}. This is the gene-wise form of the immuneBodyMap
-\code{remove_unwanted_effect()} step.
+\code{re_formula}, and smooth terms via \code{remove_smooths}. This is the gene-wise
+form of the immuneBodyMap \code{remove_unwanted_effect()} step.
 }
 \details{
+Smooth terms (\code{s()}, \code{t2()}, ...) can't be removed through \code{nullify} or
+\code{re_formula}: brms keeps every smooth in its predictions, and a smooth's
+variables can't be \code{NA}. \code{remove_smooths} takes them out of the fitted
+values instead, by dividing those by \code{exp()} of the smooths' posterior
+contribution. That is exact for the count families brmDE fits (Poisson,
+negative binomial and their zero-inflated forms, log link), whose mean is
+proportional to \code{exp(eta)}; other families are refused.
+
 Arguments are taken as given rather than checked. \code{offset_column} must name
 a column of \code{fit$data}, or the offset arithmetic yields \code{NA}; a \code{newdata}
 you supply must have the same number of rows as \code{fit$data}, or the residual

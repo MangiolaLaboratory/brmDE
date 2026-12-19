@@ -1,5 +1,25 @@
 # brmDE NEWS
 
+## brmDE (development version)
+
+* New `plot_spline()`: one gene along a continuous covariate, as the spline
+  plots of sccomp. The posterior mean of the expected count with its 95%
+  interval, per `colour` level and `facet` panel, over the counts adjusted to
+  keep only the plotted effects (`x`, `colour`, `facet`, `keep`). Other fixed
+  effects are set to `NA`, group-level effects dropped, and smooths that use
+  any other variable removed.
+* New `remove_smooths` argument on `adjust_gene()` (and so `adjust()`). brms
+  keeps every smooth term in its predictions, and a smooth's variables can't
+  be `NA`, so neither `nullify` nor `re_formula` could take one out of the
+  adjusted counts. `remove_smooths` names smooth terms as in the formula
+  (spaces ignored) and divides the fitted values by `exp()` of their posterior
+  contribution, which is exact for the log-link count families brmDE fits.
+* Fix: `plot_boxplot(remove_unwanted_effects = TRUE)` left every covariate
+  other than `factor` in the counts and the posterior predictive. The
+  fixed-effect variables were read from `brmsterms()$dpars$mu$fe$formula`,
+  which current brms no longer returns (`$fe` is the formula itself), so the
+  list of covariates to drop was always empty.
+
 ## brmDE 0.1.4
 
 * New `handle_NA = c("drop", "zero")` argument on `estimate_gene()`,

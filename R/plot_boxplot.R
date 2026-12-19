@@ -189,12 +189,29 @@ gene_response_name <- function(fit) {
 #'
 #' @noRd
 gene_nuisance_fixed_effects <- function(fit, factor, abundance, offset_column) {
-  bt <- brms::brmsterms(fit$formula)
-  fe <- bt$dpars$mu$fe$formula
+  setdiff(gene_fixed_effect_variables(fit), c(abundance, offset_column, factor))
+}
+
+#' Variables of the abundance model's fixed effects
+#'
+#' `brms::brmsterms()` returns the fixed-effect part of `mu` as a formula
+#' (`$fe`); some brms versions wrapped it in a list (`$fe$formula`). Both are
+#' read here, so a change of form does not silently leave every covariate in.
+#'
+#' @param fit A `brmsfit` from [estimate_gene()].
+#'
+#' @return Character vector of variable names, possibly empty.
+#'
+#' @noRd
+gene_fixed_effect_variables <- function(fit) {
+  fe <- brms::brmsterms(fit$formula)$dpars$mu$fe
+  if (!inherits(fe, "formula") && is.list(fe)) {
+    fe <- fe$formula
+  }
   if (is.null(fe)) {
     return(character())
   }
-  setdiff(all.vars(fe), c(abundance, offset_column, factor))
+  all.vars(fe)
 }
 
 #' Counts for [plot_boxplot()], with the library size removed
