@@ -3,8 +3,16 @@
 #' Posterior residuals are added to fitted values from a newdata grid where
 #' selected covariates are set to `NA` and the offset is set to
 #' `offset_reference`. Random effects are included or dropped via
-#' `re_formula`. This is the gene-wise form of the immuneBodyMap
-#' `remove_unwanted_effect()` step.
+#' `re_formula`, and smooth terms via `remove_smooths`. This is the gene-wise
+#' form of the immuneBodyMap `remove_unwanted_effect()` step.
+#'
+#' Smooth terms (`s()`, `t2()`, ...) can't be removed through `nullify` or
+#' `re_formula`: brms keeps every smooth in its predictions, and a smooth's
+#' variables can't be `NA`. `remove_smooths` takes them out of the fitted
+#' values instead, by dividing those by `exp()` of the smooths' posterior
+#' contribution. That is exact for the count families brmDE fits (Poisson,
+#' negative binomial and their zero-inflated forms, log link), whose mean is
+#' proportional to `exp(eta)`; other families are refused.
 #'
 #' Arguments are taken as given rather than checked. `offset_column` must name
 #' a column of `fit$data`, or the offset arithmetic yields `NA`; a `newdata`
@@ -39,6 +47,11 @@
 #'   own library size to `offset_reference`, as the fitted values already are.
 #' @param sample_id Optional character vector of sample ids to bind onto the
 #'   result, one per row.
+#' @param remove_smooths Character vector of smooth terms to remove from the
+#'   fitted values, written as in the abundance formula (spaces are ignored),
+#'   e.g. `"s(age, tissue, bs = \"fs\", k = 8)"`. Their variables stay in
+#'   `newdata` at their observed values: the smooth is predicted there and
+#'   then divided out.
 #'
 #' @return A tibble with `adjusted___`, `residuals___`, and `fitted___`
 #'   posterior summaries, one row per observation.
@@ -67,7 +80,8 @@ adjust_gene <- function(fit,
                         offset_reference = stats::median(fit$data[[offset_column]]),
                         robust = TRUE,
                         correct_by_offset = TRUE,
-                        sample_id = NULL) {
+                        sample_id = NULL,
+                        remove_smooths = NULL) {
   if (is.null(newdata)) {
     newdata <- nullify_newdata(
       fit$data,
@@ -98,6 +112,14 @@ adjust_gene <- function(fit,
     re_formula = re_formula,
     summary = FALSE
   )
+  if (length(remove_smooths) > 0L) {
+    fitted_values <- fitted_values / exp(gene_smooth_contribution(
+      fit,
+      smooths = remove_smooths,
+      newdata = newdata,
+      offset_column = offset_column
+    ))
+  }
 
   adjusted_counts <- fitted_values + fitted_residuals
 
@@ -118,4 +140,86 @@ adjust_gene <- function(fit,
   }
 
   out
+}
+
+#' Smooth terms of the abundance model
+#'
+#' The `s()`, `t2()`, ... terms of the `mu` formula, with their labels in the
+#' form [brms::posterior_smooths()] takes (no spaces) and the variables each
+#' uses, its `by` variable included.
+#'
+#' @param fit A `brmsfit` from [estimate_gene()].
+#'
+#' @return A tibble with `label` and `variables` (a list of character vectors),
+#'   zero rows when the model has no smooth.
+#'
+#' @noRd
+gene_smooth_terms <- function(fit) {
+  sm <- brms::brmsterms(fit$formula)$dpars$mu$sm
+  labels <- if (is.null(sm)) character() else attr(stats::terms(sm), "term.labels")
+  tibble::tibble(
+    label = gsub("\\s+", "", labels),
+    variables = lapply(labels, function(l) all.vars(str2lang(l)))
+  )
+}
+
+#' Match smooth terms written by the user to the model's own
+#'
+#' @param fit A `brmsfit` from [estimate_gene()].
+#' @param smooths Character vector of smooth terms, spaces ignored.
+#'
+#' @return The matching labels, in the form [brms::posterior_smooths()] takes.
+#'
+#' @noRd
+resolve_smooth_labels <- function(fit, smooths) {
+  available <- gene_smooth_terms(fit)$label
+  wanted <- gsub("\\s+", "", smooths)
+  missing <- setdiff(wanted, available)
+  if (length(missing) > 0L) {
+    stop(
+      "Smooth term(s) '", paste(missing, collapse = "', '"),
+      "' not in the abundance model. Available: ",
+      if (length(available)) paste(available, collapse = ", ") else "none",
+      call. = FALSE
+    )
+  }
+  wanted
+}
+
+#' Posterior contribution of smooth terms, on the link scale
+#'
+#' Sum of [brms::posterior_smooths()] over `smooths`, at `newdata` with the
+#' offset set to zero ([brms::posterior_smooths()] adds the offset of the data
+#' it predicts at). Refuses families whose mean is not proportional to
+#' `exp(eta)`, where dividing the fitted values by `exp()` of this would not
+#' remove the smooth.
+#'
+#' @param fit A `brmsfit` from [estimate_gene()].
+#' @param smooths Character vector of smooth terms, spaces ignored.
+#' @param newdata Data frame to predict at.
+#' @param offset_column Name of the offset column, or `NULL`.
+#'
+#' @return A draws x rows matrix.
+#'
+#' @noRd
+gene_smooth_contribution <- function(fit, smooths, newdata, offset_column = "offset") {
+  proportional <- c(
+    "poisson", "negbinomial", "negbinomial2", "geometric",
+    "zero_inflated_poisson", "zero_inflated_negbinomial"
+  )
+  if (!identical(fit$family$link, "log") || !fit$family$family %in% proportional) {
+    stop(
+      "Removing smooth terms needs a count family with a log link whose mean ",
+      "is proportional to exp(eta) (", paste(proportional, collapse = ", "),
+      "); this fit has ", fit$family$family, " with a ", fit$family$link, " link.",
+      call. = FALSE
+    )
+  }
+  labels <- resolve_smooth_labels(fit, smooths)
+  if (!is.null(offset_column) && offset_column %in% names(newdata)) {
+    newdata[[offset_column]] <- 0
+  }
+  Reduce(`+`, lapply(labels, function(l) {
+    brms::posterior_smooths(fit, smooth = l, newdata = newdata)
+  }))
 }
