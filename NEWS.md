@@ -1,5 +1,24 @@
 # brmDE NEWS
 
+## brmDE 0.1.5
+
+* `brmDE()` now defaults `callr_function` to `callr::r`, as tidytargets does,
+  so `tt_evaluate()` runs the pipeline in a fresh R process. With
+  `debug_step` set, the default is `NULL`, so the debugger stops in the
+  current session. An explicit `callr_function = NULL` still runs in the
+  current session. The child process loads brmDE and the other pipeline
+  packages from the library, so install the version you mean to run.
+  callr moves from Suggests to Imports.
+* `tt_evaluate()` no longer ships the caller's environment to crew workers
+  when it runs in the current session. `targets::tar_make()` used this
+  method's own frame as `envir`, and targets exports a non-global `envir`
+  whole with every crew task. That frame carries `.GenericCallEnv`, the
+  caller's frame, so each task serialised whatever the caller held, usually
+  the input `SummarizedExperiment`, and the controller grew by hundreds of MB
+  per worker in flight. The script is now sourced into a fresh environment
+  whose parent is the global environment. Callers no longer need to `rm()`
+  large objects before evaluating.
+
 ## brmDE 0.1.4
 
 * New `handle_NA = c("drop", "zero")` argument on `estimate_gene()`,

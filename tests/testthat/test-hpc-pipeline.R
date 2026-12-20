@@ -417,3 +417,114 @@ test_that("estimate |> hypothesis |> adjust evaluate as one pipeline", {
   expect_true("adjusted___Estimate" %in% names(out$adjust[[1]]) ||
     any(grepl("^adjusted___", names(out$adjust[[1]]))))
 })
+
+test_that("tt_evaluate() does not ship the caller's frame to crew workers", {
+  skip_on_cran()
+  skip_if_not_installed("tidytargets")
+  skip_if_not_installed("targets")
+  skip_if_not_installed("crew")
+  skip_if_not_installed("airway")
+
+  # targets exports a non-global `envir` whole with every crew task. Wrap the
+  # controller's push() to see what each task carries. Methods are copied into
+  # a controller when it is created, so the wrapper goes on the class first.
+  sink <- new.env()
+  old_options <- options(brmde_test_push_sink = sink)
+  generator <- crew::crew_class_controller
+  push <- generator$public_methods$push
+  generator$set("public", "push_unwrapped", push, overwrite = TRUE)
+  generator$set("public", "push", function(...) {
+    data <- list(...)$data
+    out <- getOption("brmde_test_push_sink")
+    out$bytes <- c(out$bytes, length(serialize(data$envir, NULL)))
+    out$names <- c(out$names, ls(data$envir, all.names = TRUE))
+    self$push_unwrapped(...)
+  }, overwrite = TRUE)
+
+  store <- tempfile("brmde_envir_")
+  on.exit(
+    {
+      generator$set("public", "push", push, overwrite = TRUE)
+      options(old_options)
+      # An in-session run leaves its tar_option_set() values, the crew
+      # controller included, in this session.
+      targets::tar_option_reset()
+      unlink(store, recursive = TRUE)
+      unlink(paste0(store, ".R"))
+    },
+    add = TRUE
+  )
+
+  se <- airway_se()[1:2, ]
+  run <- function() {
+    # Stands in for the large SummarizedExperiment a caller usually holds.
+    caller_payload <- runif(2e6)
+    se |>
+      brmDE(
+        store = store,
+        computing_resources = crew::crew_controller_local(workers = 1),
+        # The default runs in a child process, which ships nothing from here.
+        # In-session runs (explicit NULL, or debug_step) still need the guard.
+        callr_function = NULL
+      ) |>
+      tidytargets::tt_iterate(command = nchar(gene_id), target_output = "n") |>
+      tt_evaluate()
+  }
+  out <- suppressWarnings(suppressMessages(run()))
+
+  expect_equal(out$.feature, rownames(se))
+  expect_gt(length(sink$bytes), 0L)
+  expect_false(".GenericCallEnv" %in% sink$names)
+  expect_false("tt_input" %in% sink$names)
+  # The payload alone is 16 MB serialised.
+  expect_lt(max(sink$bytes), 1e5)
+})
+
+test_that("tt_evaluate() runs the pipeline in a child process by default", {
+  skip_on_cran()
+  skip_if_not_installed("tidytargets")
+  skip_if_not_installed("targets")
+  skip_if_not_installed("callr")
+  skip_if_not_installed("airway")
+
+  stores <- character(0)
+  on.exit(
+    for (s in stores) {
+      unlink(s, recursive = TRUE)
+      unlink(paste0(s, ".R"))
+    },
+    add = TRUE
+  )
+
+  se <- airway_se()[1:2, ]
+  pid_of_run <- function(...) {
+    store <- tempfile("brmde_pid_")
+    stores <<- c(stores, store)
+    pipeline <- se |>
+      brmDE(store = store, ...) |>
+      tidytargets::tt_iterate(
+        command = nchar(gene_id) * 0L + Sys.getpid(),
+        target_output = "pid"
+      )
+    suppressWarnings(suppressMessages(tt_evaluate(pipeline)))
+    unique(unlist(targets::tar_read_raw("pid", store = store)))
+  }
+
+  expect_identical(
+    tidytargets::tt_metadata(brmDE(se, store = tempfile()))$callr_function,
+    callr::r
+  )
+  # With debug_step the default is NULL, so the debugger stops in this session.
+  expect_null(
+    tidytargets::tt_metadata(
+      brmDE(se, store = tempfile(), debug_step = "pid")
+    )$callr_function
+  )
+
+  expect_false(pid_of_run() == Sys.getpid())
+  # An explicit NULL is honoured and runs here. A controller left behind by an
+  # earlier in-session run would send the target to a worker, so clear it.
+  targets::tar_option_reset()
+  on.exit(targets::tar_option_reset(), add = TRUE)
+  expect_equal(pid_of_run(callr_function = NULL), Sys.getpid())
+})

@@ -235,7 +235,11 @@ collect_brmde_hpc <- function(input_hpc) {
 #'   *SLURM* for an example.
 #' @param debug_step Optional target name for `tar_option_set(debug = )`.
 #' @param callr_function Passed to [targets::tar_make()] by
-#'   [tt_evaluate()]. `NULL` (default) runs in the current session.
+#'   [tt_evaluate()]. The default, `callr::r`, runs the pipeline in a fresh
+#'   R process, as tidytargets does, so nothing in the calling session is
+#'   shipped to workers. When `debug_step` is set the default is `NULL`, which
+#'   runs the pipeline in the current session so the debugger can stop there.
+#'   Pass `NULL` explicitly to run in the current session without debugging.
 #' @param packages Character vector of packages loaded in workers.
 #' @param update,garbage_collection,workspace_on_error Passed through
 #'   to `tar_option_set()` / `tar_cue()` as in tidytargets.
@@ -289,7 +293,7 @@ brmDE <- function(.data,
                       store = tempfile(tmpdir = tempdir(), pattern = "brmde_"),
                       computing_resources = NULL,
                       debug_step = NULL,
-                      callr_function = NULL,
+                      callr_function = if (is.null(debug_step)) callr::r else NULL,
                       packages = c(
                         "tidytargets",
                         "brmDE",
@@ -645,10 +649,20 @@ tt_evaluate.brmDE_hpc <- function(tt_input) {
   script <- tidytargets::tt_script(tt_input)
 
   reporter <- tt_input$initialisation$verbosity
+  # `envir` must be a fresh environment. Without it, tar_make() defaults to
+  # parent.frame(), which is this method's frame. When the pipeline runs in
+  # this session (`callr_function = NULL`), targets sources the script into
+  # that environment and, because it is not the global environment, ships it
+  # whole to every crew task. The method frame carries `.GenericCallEnv`, the
+  # caller's frame, so each task would serialise whatever the caller holds,
+  # typically the input SummarizedExperiment. Its parent is the global
+  # environment, which serialises as a reference, so only what the script
+  # itself defines travels with a task.
   make_args <- list(
     script = script,
     store = store,
-    callr_function = tidytargets::tt_metadata(tt_input)$callr_function
+    callr_function = tidytargets::tt_metadata(tt_input)$callr_function,
+    envir = new.env(parent = globalenv())
   )
   if (!is.null(reporter) && !identical(reporter, "undefined")) {
     make_args$reporter <- reporter
