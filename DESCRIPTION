@@ -23,6 +23,7 @@ Depends:
     tidytargets (>= 0.0.13)
 Imports:
     brms,
+    callr,
     dplyr,
     methods,
     ggplot2 (>= 3.5.0),
@@ -46,7 +47,6 @@ Suggests:
     airway,
     crew,
     crew.cluster,
-    callr,
     knitr,
     patchwork,
     ggside,

@@ -235,7 +235,11 @@ collect_brmde_hpc <- function(input_hpc) {
 #'   *SLURM* for an example.
 #' @param debug_step Optional target name for `tar_option_set(debug = )`.
 #' @param callr_function Passed to [targets::tar_make()] by
-#'   [tt_evaluate()]. `NULL` (default) runs in the current session.
+#'   [tt_evaluate()]. The default, `callr::r`, runs the pipeline in a fresh
+#'   R process, as tidytargets does, so nothing in the calling session is
+#'   shipped to workers. When `debug_step` is set the default is `NULL`, which
+#'   runs the pipeline in the current session so the debugger can stop there.
+#'   Pass `NULL` explicitly to run in the current session without debugging.
 #' @param packages Character vector of packages loaded in workers.
 #' @param update,garbage_collection,workspace_on_error Passed through
 #'   to `tar_option_set()` / `tar_cue()` as in tidytargets.
@@ -289,7 +293,7 @@ brmDE <- function(.data,
                       store = tempfile(tmpdir = tempdir(), pattern = "brmde_"),
                       computing_resources = NULL,
                       debug_step = NULL,
-                      callr_function = NULL,
+                      callr_function = if (is.null(debug_step)) callr::r else NULL,
                       packages = c(
                         "tidytargets",
                         "brmDE",

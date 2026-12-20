@@ -12,7 +12,7 @@ brmDE(
   store = tempfile(tmpdir = tempdir(), pattern = "brmde_"),
   computing_resources = NULL,
   debug_step = NULL,
-  callr_function = NULL,
+  callr_function = if (is.null(debug_step)) callr::r else NULL,
   packages = c("tidytargets", "brmDE", "SummarizedExperiment", "brms", "tibble"),
   update = "thorough",
   garbage_collection = TRUE,
@@ -48,7 +48,11 @@ targets (default). On SLURM, use
 \item{debug_step}{Optional target name for \code{tar_option_set(debug = )}.}
 
 \item{callr_function}{Passed to \code{\link[targets:tar_make]{targets::tar_make()}} by
-\code{\link[=tt_evaluate]{tt_evaluate()}}. \code{NULL} (default) runs in the current session.}
+\code{\link[=tt_evaluate]{tt_evaluate()}}. The default, \code{callr::r}, runs the pipeline in a fresh
+R process, as tidytargets does, so nothing in the calling session is
+shipped to workers. When \code{debug_step} is set the default is \code{NULL}, which
+runs the pipeline in the current session so the debugger can stop there.
+Pass \code{NULL} explicitly to run in the current session without debugging.}
 
 \item{packages}{Character vector of packages loaded in workers.}
 
