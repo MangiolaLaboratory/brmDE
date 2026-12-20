@@ -417,3 +417,59 @@ test_that("estimate |> hypothesis |> adjust evaluate as one pipeline", {
   expect_true("adjusted___Estimate" %in% names(out$adjust[[1]]) ||
     any(grepl("^adjusted___", names(out$adjust[[1]]))))
 })
+
+test_that("tt_evaluate() does not ship the caller's frame to crew workers", {
+  skip_on_cran()
+  skip_if_not_installed("tidytargets")
+  skip_if_not_installed("targets")
+  skip_if_not_installed("crew")
+  skip_if_not_installed("airway")
+
+  # targets exports a non-global `envir` whole with every crew task. Wrap the
+  # controller's push() to see what each task carries. Methods are copied into
+  # a controller when it is created, so the wrapper goes on the class first.
+  sink <- new.env()
+  old_options <- options(brmde_test_push_sink = sink)
+  generator <- crew::crew_class_controller
+  push <- generator$public_methods$push
+  generator$set("public", "push_unwrapped", push, overwrite = TRUE)
+  generator$set("public", "push", function(...) {
+    data <- list(...)$data
+    out <- getOption("brmde_test_push_sink")
+    out$bytes <- c(out$bytes, length(serialize(data$envir, NULL)))
+    out$names <- c(out$names, ls(data$envir, all.names = TRUE))
+    self$push_unwrapped(...)
+  }, overwrite = TRUE)
+
+  store <- tempfile("brmde_envir_")
+  on.exit(
+    {
+      generator$set("public", "push", push, overwrite = TRUE)
+      options(old_options)
+      unlink(store, recursive = TRUE)
+      unlink(paste0(store, ".R"))
+    },
+    add = TRUE
+  )
+
+  se <- airway_se()[1:2, ]
+  run <- function() {
+    # Stands in for the large SummarizedExperiment a caller usually holds.
+    caller_payload <- runif(2e6)
+    se |>
+      brmDE(
+        store = store,
+        computing_resources = crew::crew_controller_local(workers = 1)
+      ) |>
+      tidytargets::tt_iterate(command = nchar(gene_id), target_output = "n") |>
+      tt_evaluate()
+  }
+  out <- suppressWarnings(suppressMessages(run()))
+
+  expect_equal(out$.feature, rownames(se))
+  expect_gt(length(sink$bytes), 0L)
+  expect_false(".GenericCallEnv" %in% sink$names)
+  expect_false("tt_input" %in% sink$names)
+  # The payload alone is 16 MB serialised.
+  expect_lt(max(sink$bytes), 1e5)
+})

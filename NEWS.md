@@ -1,5 +1,17 @@
 # brmDE NEWS
 
+## brmDE 0.1.5
+
+* `tt_evaluate()` no longer ships the caller's environment to crew workers.
+  Run in the current session (`callr_function = NULL`, the default),
+  `targets::tar_make()` used this method's own frame as `envir`, and targets
+  exports a non-global `envir` whole with every crew task. That frame carries
+  `.GenericCallEnv`, the caller's frame, so each task serialised whatever the
+  caller held, usually the input `SummarizedExperiment`, and the controller
+  grew by hundreds of MB per worker in flight. The script is now sourced into
+  a fresh environment whose parent is the global environment. Callers no longer
+  need to `rm()` large objects before evaluating.
+
 ## brmDE 0.1.4
 
 * New `handle_NA = c("drop", "zero")` argument on `estimate_gene()`,

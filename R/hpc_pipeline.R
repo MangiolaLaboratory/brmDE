@@ -645,10 +645,20 @@ tt_evaluate.brmDE_hpc <- function(tt_input) {
   script <- tidytargets::tt_script(tt_input)
 
   reporter <- tt_input$initialisation$verbosity
+  # `envir` must be a fresh environment. Without it, tar_make() defaults to
+  # parent.frame(), which is this method's frame. When the pipeline runs in
+  # this session (`callr_function = NULL`), targets sources the script into
+  # that environment and, because it is not the global environment, ships it
+  # whole to every crew task. The method frame carries `.GenericCallEnv`, the
+  # caller's frame, so each task would serialise whatever the caller holds,
+  # typically the input SummarizedExperiment. Its parent is the global
+  # environment, which serialises as a reference, so only what the script
+  # itself defines travels with a task.
   make_args <- list(
     script = script,
     store = store,
-    callr_function = tidytargets::tt_metadata(tt_input)$callr_function
+    callr_function = tidytargets::tt_metadata(tt_input)$callr_function,
+    envir = new.env(parent = globalenv())
   )
   if (!is.null(reporter) && !identical(reporter, "undefined")) {
     make_args$reporter <- reporter
